@@ -1,0 +1,1106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Kowloon City Sky Courier 九龍城天空郵差</title>
+<style>
+  html,body{margin:0;padding:0;background:#171008;height:100%;overflow:hidden;font-family:ui-monospace,Menlo,Consolas,monospace}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 40%,#2a1a0c 0%,#171008 70%)}
+  canvas{display:block;box-shadow:0 0 60px rgba(0,0,0,.7);border:2px solid #796743;border-radius:10px;touch-action:none;cursor:crosshair}
+  #bar{position:fixed;top:10px;right:12px;display:flex;gap:8px;z-index:5}
+  #bar button{background:#2a1c0e;color:#f0e6d2;border:1px solid #a8843c;border-radius:8px;padding:7px 12px;font-family:inherit;font-size:14px;cursor:pointer}
+  #bar button:hover{background:#3d2812}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv" width="1280" height="720"></canvas></div>
+<div id="bar">
+  <button id="btnPause" type="button">Pause</button>
+  <button id="btnSound" type="button">Sound on</button>
+  <button id="btnNew" type="button">New game</button>
+</div>
+<script>
+"use strict";
+// Kowloon City Sky Courier 九龍城天空郵差
+// Forward flight into a true ASCII Kowloon Walled City canyon. The world is
+// individual monospace glyphs with dark gaps between them, glyphs gently
+// float and bob, towers rush past both sides. The plane is a solid chunky
+// 8-bit pixel sprite, cat pilot and shark co-pilot, steady in the centre.
+// A special golden ring opens the hidden Matrix orb chain stage, 20 seconds,
+// green character rain scoped to that stage only.
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const W = 1280, H = 720, CX = W / 2, CY = H * 0.46;
+const params = new URLSearchParams(location.search);
+const AUTOTEST = params.get("autotest") === "1";
+const SHOT = params.get("shot") || "";
+const TIME_SCALE = AUTOTEST ? 4 : 1;
+
+function fitCanvas() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = Math.floor(W * s) + "px";
+  cv.style.height = Math.floor(H * s) + "px";
+}
+addEventListener("resize", fitCanvas); fitCanvas();
+
+// deterministic hash so the city is stable while it scrolls
+function hash(n) { let x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+// ---------- audio, soft synth ----------
+let audioCtx = null, soundOn = true;
+function beep(freq, dur, type, vol) {
+  if (!soundOn || AUTOTEST) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || 0.06, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) { /* audio is decoration */ }
+}
+
+// ---------- 8-bit pixel plane, rear view, cat pilot and shark co-pilot ----------
+// palette keys: K black, W ivory, A amber, P pink, B bronze, D dark bronze,
+// S shark blue, T teeth white, R red trim, G gold, E eye dark
+const PAL = { K:"#14100c", W:"#f4ecd8", A:"#f2a93b", P:"#ff7fa5", B:"#b07f3a", D:"#6e4f22",
+  S:"#5b8fc4", T:"#ffffff", R:"#d94f5c", G:"#ffd75e", E:"#241a10", N:"#ff5c8a" };
+const PLANE_MAP = [
+".............KK....KK.........KKK...............",
+"............KWWK..KWWK.......KSSSK......S.......",
+"............KAAK..KAAK......KSSSSSK....SS.......",
+"...........KKKKKKKKKKKK....SSSSSSSSSS..SSS......",
+"..........KKKKWWWWKKKK....SSWWSSSSWWSS.SSSS.....",
+"..........KKKWWWWWWKKK...SSWTWWWWWTWSSSSSS......",
+"..........KKWEAAAAEWKK...SSTTTTTTTTTSSSSS.......",
+"..........KKWWAAAAWWKK....SSTTTTTTTSSS..........",
+"..........KKKWWPPWWKKK.....SSSSSSSSSS...........",
+"...........KKWWWWWWKK.......KSSSSSSK............",
+"............KKKKKKKK.........KKKKKK.............",
+"..............KBBBK...........KBBBK.............",
+".........BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB.........",
+"....BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB....",
+".BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB.",
+"BBRRBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBRRBB",
+".BBBBBBBBBBBBBBBBBBBBGGGGGGGBBBBBBBBBBBBBBBBBB..",
+"....DDDDDDDDDDDDDDDDDGGWWGGGDDDDDDDDDDDDDDDD....",
+"........DDDDDDDDDDDDDDGGGGGDDDDDDDDDDDDDD.......",
+"..............DDDDDDDDDDDDDDDDDDDD..............",
+"...................DDDDDDDDDD...................",
+"....................DGGGGGGD....................",
+".....................DDDDDD.....................",
+];
+const PLANE_W = 46, PLANE_H = PLANE_MAP.length;
+function drawPixelPlane(x, y, scale, bank, pitch, t) {
+  const px = scale;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(bank * 0.35);
+  ctx.scale(1, 1 + pitch * 0.06);
+  // propeller shimmer behind tail
+  ctx.globalAlpha = 0.35 + 0.2 * Math.sin(t * 40);
+  ctx.fillStyle = "#f4ecd8";
+  ctx.fillRect(-px * 9, px * 10.4, px * 18, px * 0.8);
+  ctx.globalAlpha = 1;
+  for (let r = 0; r < PLANE_H; r++) {
+    const row = PLANE_MAP[r];
+    for (let c = 0; c < row.length; c++) {
+      const ch = row[c];
+      if (ch === ".") continue;
+      ctx.fillStyle = PAL[ch] || "#fff";
+      ctx.fillRect((c - PLANE_W / 2) * px, (r - PLANE_H / 2) * px, px + 0.6, px + 0.6);
+    }
+  }
+  ctx.restore();
+}
+// glowing character craft for the Matrix stage, cat ears and shark fin kept
+function drawCharCraft(x, y, scale, bank, t) {
+  const art = [
+    "  /\\      /\\  ",
+    " (o.o)  <^w^> ",
+    "==[##]==[##]==",
+    "  \\##/  \\##/  ",
+    "    \\____/    ",
+  ];
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(bank * 0.3);
+  ctx.font = "bold " + Math.round(scale * 2.6) + "px ui-monospace,Menlo,Consolas,monospace";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.shadowColor = "#39ff6a"; ctx.shadowBlur = 18;
+  ctx.fillStyle = "#baffd0";
+  art.forEach((line, i) => ctx.fillText(line, 0, (i - 2) * scale * 2.4));
+  ctx.restore();
+}
+
+// ---------- game state ----------
+const STAGES = ["Kai Tak Approach 啟德進場", "Rooftop Canyon 天台峽谷", "Neon Alley 霓虹巷", "Walled City Finale 城寨終局"];
+let S;
+function newGame() {
+  S = {
+    mode: "city", // city, matrix, win, over
+    paused: false, t: 0, dist: 0, speed: 30, score: 0,
+    hearts: 3, combo: 0, bestCombo: 0, fever: 0, feverT: 0,
+    px: 0, py: 0.1, tx: 0, ty: 0.1, bank: 0, inv: 0, shake: 0,
+    gates: [], pickups: [], hazards: [], floaters: [], bursts: [],
+    nextGate: 90, gateCount: 0, gatesHit: 0, letters: 0, stage: 0, banner: "", bannerT: 0,
+    speech: "", speechT: 0, speechSide: 1,
+    matrixT: 0, mdist: 0, chain: 0, bestChain: 0, matrixBonus: 0, orbs: [], nextOrb: 0, orbIdx: 0,
+    mobstacles: [], nextObs: 0, slowT: 0,
+    ringDone: [false, false], matrixRuns: 0, flash: 0, endT: 0,
+    best: Number(localStorage.getItem("kcsc-best") || 0),
+  };
+  say("Drag or arrow keys, thread the neon gates!", 1, 4);
+}
+function say(text, side, dur) { S.speech = text; S.speechSide = side; S.speechT = dur || 2.4; }
+function floater(x, y, text, color, big) {
+  S.floaters.push({ x, y, text, color, t: 0, big: !!big });
+}
+function burst(x, y, color, n) {
+  for (let i = 0; i < (n || 22); i++) {
+    const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * 220;
+    S.bursts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, t: 0,
+      ch: "*+x#o"[Math.floor(Math.random() * 5)], color });
+  }
+}
+function addScore(n, x, y, label) {
+  const m = S.feverT > 0 ? 2 : 1;
+  S.score += n * m;
+  if (label) floater(x, y, label + (m > 1 ? " x2" : ""), "#ffd75e", n >= 250);
+}
+
+// gates, pickups and hazards are placed by distance ahead of the plane
+function spawnAhead() {
+  while (S.nextGate < S.dist + 700) {
+    const d = S.nextGate;
+    const isRing = (d >= 640 && !S.ringDone[0]) || (d >= 1440 && !S.ringDone[1]);
+    if (isRing) {
+      if (d >= 1440) S.ringDone[1] = true; else S.ringDone[0] = true;
+      S.gates.push({ d, x: 0, y: 0, r: 0.62, ring: true, done: false });
+      S.nextGate += 150;
+      continue;
+    }
+    const gx = (hash(d * 1.7) * 2 - 1) * 0.55;
+    const gy = (hash(d * 2.3 + 9) * 2 - 1) * 0.5;
+    S.gates.push({ d, x: gx, y: gy, r: 0.58, ring: false, done: false });
+    if (hash(d * 3.1) < 0.55)
+      S.pickups.push({ d: d + 55, x: (hash(d * 4.7) * 2 - 1) * 0.6, y: (hash(d * 5.3) * 2 - 1) * 0.55,
+        kind: hash(d * 6.1) < 0.3 ? "star" : "letter", done: false });
+    if (hash(d * 7.9) < 0.6)
+      S.hazards.push({ d: d + 80, x: (hash(d * 8.3) < 0.5 ? -1 : 1) * (0.72 + hash(d * 9.7) * 0.2),
+        y: (hash(d * 10.9) * 2 - 1) * 0.7, kind: hash(d * 11.3) < 0.5 ? "antenna" : "laundry", done: false });
+    S.nextGate += 115 + hash(d) * 40;
+  }
+  S.gates = S.gates.filter(g => !g.done || g.d > S.dist - 30);
+  S.pickups = S.pickups.filter(p => !p.done || p.d > S.dist - 30);
+  S.hazards = S.hazards.filter(h => !h.done || h.d > S.dist - 30);
+}
+
+// projection, depth in metres ahead, x and y in plane space -1..1
+function proj(x, y, depth) {
+  const f = 260 / (depth + 26);
+  return { x: CX + x * 560 * f, y: CY + y * 330 * f, f };
+}
+const planeScreen = () => ({ x: CX + S.px * 430, y: CY + 90 + S.py * 240 });
+
+// ---------- input ----------
+const keys = {};
+addEventListener("keydown", e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith("Arrow")) e.preventDefault(); });
+addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+let pointer = null;
+cv.addEventListener("pointerdown", e => { pointer = e; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => { if (pointer) pointer = e; });
+cv.addEventListener("pointerup", () => { pointer = null; });
+cv.addEventListener("pointercancel", () => { pointer = null; });
+document.getElementById("btnPause").onclick = () => { S.paused = !S.paused; };
+document.getElementById("btnNew").onclick = () => newGame();
+document.getElementById("btnSound").onclick = e => {
+  soundOn = !soundOn; e.target.textContent = soundOn ? "Sound on" : "Sound off";
+};
+
+// ---------- update ----------
+function steer(dt) {
+  if (AUTOTEST) {
+    let target = null;
+    if (S.mode === "matrix") {
+      const o = S.orbs.find(o => !o.done && o.d > S.mdist - 5);
+      if (o) target = o;
+    } else {
+      const g = S.gates.find(g => !g.done && g.d > S.dist - 5);
+      if (g) target = g;
+    }
+    if (target) { S.tx = target.x; S.ty = target.y; }
+  } else if (pointer) {
+    const r = cv.getBoundingClientRect();
+    S.tx = clamp(((pointer.clientX - r.left) / r.width) * 2 - 1, -1, 1) * 1.05;
+    S.ty = clamp(((pointer.clientY - r.top) / r.height) * 2 - 1, -1, 1) * 1.05;
+  }
+  const ks = 1.9 * dt;
+  if (keys["arrowleft"] || keys["a"]) S.tx -= ks;
+  if (keys["arrowright"] || keys["d"]) S.tx += ks;
+  if (keys["arrowup"] || keys["w"]) S.ty -= ks;
+  if (keys["arrowdown"] || keys["s"]) S.ty += ks;
+  S.tx = clamp(S.tx, -1, 1); S.ty = clamp(S.ty, -1, 1);
+  const k = Math.min(1, dt * 7);
+  const oldX = S.px;
+  S.px = lerp(S.px, S.tx, k);
+  S.py = lerp(S.py, S.ty, k);
+  S.bank = lerp(S.bank, clamp((S.px - oldX) / Math.max(dt, 0.001) * 0.55, -1, 1), Math.min(1, dt * 8));
+}
+
+function enterMatrix() {
+  S.mode = "matrix"; S.matrixRuns++; S.matrixT = 20; S.chain = 0; S.matrixBonus = 0;
+  S.orbs = []; S.mdist = 0; S.nextOrb = 60; S.orbIdx = 0; S.flash = 0.5;
+  S.mobstacles = []; S.nextObs = 210; S.slowT = 0;
+  say("Hidden stage! Chain the orbs, dodge the towers!", -1, 3);
+  beep(880, 0.25, "square", 0.05); beep(1320, 0.3, "square", 0.04);
+}
+function exitMatrix() {
+  S.mode = "city"; S.flash = 0.5;
+  floater(CX, CY - 120, "MATRIX BONUS +" + S.matrixBonus, "#7dff9a", true);
+  say("Bonus banked! Back to the city!", 1, 3);
+  beep(660, 0.2, "triangle", 0.06);
+}
+
+function update(dt) {
+  if (S.paused) return;
+  S.t += dt;
+  if (S.speechT > 0) S.speechT -= dt;
+  if (S.bannerT > 0) S.bannerT -= dt;
+  if (S.flash > 0) S.flash -= dt;
+  if (S.shake > 0) S.shake -= dt * 2.2;
+  S.floaters.forEach(f => { f.t += dt; f.y -= dt * 55; });
+  S.floaters = S.floaters.filter(f => f.t < 1.5);
+  S.bursts.forEach(b => { b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 260 * dt; });
+  S.bursts = S.bursts.filter(b => b.t < 0.9);
+  if (S.mode === "win" || S.mode === "over") { S.endT += dt; return; }
+
+  steer(dt);
+  if (S.inv > 0) S.inv -= dt;
+  if (S.slowT > 0) S.slowT -= dt;
+  if (S.feverT > 0) S.feverT -= dt;
+
+  const stage = Math.min(3, Math.floor(S.dist / 500));
+  if (stage !== S.stage && S.mode === "city") {
+    S.stage = stage; S.banner = STAGES[stage]; S.bannerT = 2.6;
+    say(STAGES[stage] + "!", stage % 2 ? -1 : 1, 2.6);
+  }
+  S.speed = 30 + S.stage * 4 + (S.feverT > 0 ? 5 : 0);
+  const prevDist = S.mode === "matrix" ? S.mdist : S.dist;
+  if (S.mode === "matrix") S.mdist += S.speed * (S.slowT > 0 ? 0.55 : 1) * dt; else S.dist += S.speed * dt;
+  if (S.mode === "city") S.score += Math.floor(S.dist) - Math.floor(prevDist);
+
+  if (S.mode === "city") {
+    spawnAhead();
+    for (const g of S.gates) {
+      if (g.done || prevDist >= g.d || S.dist < g.d) continue;
+      g.done = true;
+      const dd = Math.hypot(S.px - g.x, (S.py - g.y) * 1.15);
+      const ps = planeScreen();
+      if (dd < g.r) {
+        if (g.ring) { enterMatrix(); return; }
+        S.gatesHit++; S.combo++; S.bestCombo = Math.max(S.bestCombo, S.combo);
+        S.fever = Math.min(100, S.fever + 16);
+        addScore(100, ps.x, ps.y - 90, "+100 GATE");
+        burst(ps.x, ps.y - 40, "#ffd75e", 26);
+        beep(620 + S.combo * 40, 0.12, "triangle", 0.06);
+        if (S.combo === 3) say("Nice line! Keep threading!", 1);
+        if (S.combo === 6) say("Six in a row, you fly like Kai Tak pilots!", -1);
+        if (S.fever >= 100 && S.feverT <= 0) {
+          S.fever = 0; S.feverT = 10;
+          say("FEVER! Double points!", 1, 3); beep(990, 0.3, "square", 0.05);
+        }
+      } else {
+        if (g.ring) { say("The golden ring slipped by...", -1); }
+        else { S.combo = 0; floater(ps.x, ps.y - 90, "MISS", "#ff8a7a"); beep(220, 0.15, "sawtooth", 0.03); }
+      }
+    }
+    for (const p of S.pickups) {
+      if (p.done || prevDist >= p.d || S.dist < p.d) continue;
+      p.done = true;
+      if (Math.hypot(S.px - p.x, (S.py - p.y) * 1.15) < 0.42) {
+        const ps = planeScreen();
+        if (p.kind === "letter") { S.letters++; addScore(250, ps.x, ps.y - 90, "+250 LETTER"); say("Letter collected!", 1); }
+        else { S.hearts = Math.min(3, S.hearts + 1); floater(ps.x, ps.y - 90, "+HEART", "#ff9db4", true); say("Star heart, thank you!", -1); }
+        burst(ps.x, ps.y - 40, p.kind === "letter" ? "#f4ecd8" : "#ff9db4", 18);
+        beep(840, 0.14, "sine", 0.06);
+      }
+    }
+    for (const h of S.hazards) {
+      if (h.done || prevDist >= h.d || S.dist < h.d) continue;
+      h.done = true;
+      const dd = Math.hypot(S.px - h.x, (S.py - h.y) * 1.15);
+      const ps = planeScreen();
+      if (dd < 0.3 && S.inv <= 0) {
+        S.hearts--; S.combo = 0; S.inv = 1.6; S.shake = 1;
+        floater(ps.x, ps.y - 100, h.kind === "antenna" ? "ANTENNA CLIP!" : "LAUNDRY TANGLE!", "#ff8a7a", true);
+        say("Ouch! Watch the rooftops!", -1); beep(160, 0.25, "sawtooth", 0.05);
+        if (S.hearts <= 0) { S.mode = "over"; finishRun(); return; }
+      } else if (dd < 0.55) {
+        addScore(50, ps.x, ps.y - 90, "+50 NEAR MISS");
+      }
+    }
+    if (S.dist >= 2000) { S.mode = "win"; finishRun(); }
+  } else if (S.mode === "matrix") {
+    S.matrixT -= dt;
+    while (S.nextOrb < S.mdist + 520) {
+      const i = S.orbIdx++;
+      const arc = Math.sin(i * 0.55) * 0.42;
+      const glitch = i % 7 === 6;
+      S.orbs.push({ d: S.nextOrb, x: glitch ? -arc : arc,
+        y: Math.cos(i * 0.55) * 0.36, glitch, done: false });
+      S.nextOrb += 42;
+    }
+    // a few obstacles in the corridor, offset from the orb arc so the
+    // dotted pathway weaves safely around them
+    while (S.nextObs < S.mdist + 560) {
+      const d = S.nextObs;
+      const arcX = Math.sin(((d - 60) / 42) * 0.55) * 0.42;
+      const side = hash(d * 3.3) < 0.5 ? -1 : 1;
+      S.mobstacles.push({ d, x: clamp(arcX + side * (0.58 + hash(d * 5.1) * 0.24), -0.95, 0.95),
+        y: clamp(Math.cos(((d - 60) / 42) * 0.55) * 0.36 + (hash(d * 7.7) * 2 - 1) * 0.35, -0.85, 0.85),
+        kind: ["antenna", "block", "sign"][Math.floor(hash(d * 9.3) * 3)], done: false });
+      S.nextObs += 150 + hash(d * 11.1) * 70;
+    }
+    for (const ob of S.mobstacles) {
+      if (ob.done || prevDist >= ob.d || S.mdist < ob.d) continue;
+      ob.done = true;
+      const dd = Math.hypot(S.px - ob.x, (S.py - ob.y) * 1.15);
+      if (dd < 0.34) {
+        const ps = planeScreen();
+        S.chain = 0; S.slowT = 1.2; S.shake = 0.8;
+        floater(ps.x, ps.y - 100, "OBSTACLE! CHAIN RESET", "#ff8a7a", true);
+        say("Clipped a tower! Chain reset, no heart lost!", -1);
+        burst(ps.x, ps.y - 40, "#ff5c5c", 18);
+        beep(150, 0.22, "sawtooth", 0.05);
+      } else if (dd < 0.58) {
+        const ps = planeScreen();
+        floater(ps.x, ps.y - 100, "CLOSE DODGE!", "#7dff9a");
+      }
+    }
+    S.mobstacles = S.mobstacles.filter(o => !o.done || o.d > S.mdist - 30);
+    for (const o of S.orbs) {
+      if (o.done || prevDist >= o.d || S.mdist < o.d) continue;
+      o.done = true;
+      const dd = Math.hypot(S.px - o.x, (S.py - o.y) * 1.15);
+      const ps = planeScreen();
+      if (o.glitch) {
+        if (dd < 0.4) {
+          S.chain = 0; S.shake = 0.7;
+          floater(ps.x, ps.y - 100, "GLITCH! CHAIN RESET", "#ff5c5c", true);
+          say("Red orb broke the chain!", -1); beep(140, 0.2, "sawtooth", 0.05);
+        }
+      } else if (dd < 0.5) {
+        S.chain++; S.bestChain = Math.max(S.bestChain, S.chain);
+        const pts = 50 * S.chain;
+        S.matrixBonus += pts; S.score += pts;
+        floater(ps.x, ps.y - 100, "+" + pts + "  CHAIN x" + S.chain, "#7dff9a", S.chain >= 5);
+        burst(ps.x, ps.y - 40, "#39ff6a", 16);
+        beep(520 + S.chain * 60, 0.1, "square", 0.04);
+        if (S.chain === 5) say("Chain x5, keep going!", 1);
+        if (S.chain === 10) say("Chain x10, huge points!", -1);
+      } else {
+        if (S.chain > 0) floater(ps.x, ps.y - 100, "ORB MISSED, CHAIN RESET", "#ffb37a");
+        S.chain = 0;
+      }
+    }
+    S.orbs = S.orbs.filter(o => !o.done || o.d > S.mdist - 30);
+    if (S.matrixT <= 0) exitMatrix();
+  }
+}
+function finishRun() {
+  if (S.score > S.best) { S.best = S.score; localStorage.setItem("kcsc-best", String(S.best)); }
+  if (S.mode === "win") say("Golden letter delivered!", 1, 5);
+}
+
+// ---------- drawing the ASCII city ----------
+const GLYPHS = "#%*+=:.-~^|/\\<>[]{}()01";
+function glyphAt(seed) { return GLYPHS[Math.floor(hash(seed) * GLYPHS.length)]; }
+function bob(seed, edge) {
+  // glyphs float and bob, stronger toward the edges, near zero at centre
+  return Math.sin(S.t * 1.7 + hash(seed) * 6.28) * (1.2 + edge * 4.5);
+}
+function drawGlyph(ch, x, y, size, color, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.font = "bold " + Math.round(size) + "px ui-monospace,Menlo,Consolas,monospace";
+  ctx.fillText(ch, x, y);
+  ctx.globalAlpha = 1;
+}
+
+function drawCity() {
+  // warm dark sky with sparse floating glyphs and bronze moon disc
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#241407"); grad.addColorStop(0.55, "#1c1008"); grad.addColorStop(1, "#120a05");
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let i = 0; i < 90; i++) {
+    const sx = hash(i * 3.3) * W, sy = hash(i * 7.1) * H * 0.5;
+    const edge = Math.abs(sx - CX) / CX;
+    drawGlyph(glyphAt(i * 13.7), sx, sy + bob(i * 5.9, edge), 11 + hash(i) * 8,
+      hash(i * 2.2) < 0.2 ? "#ff9db4" : "#8a6a3c", 0.25 + hash(i * 4.4) * 0.4);
+  }
+  // bronze moon of characters at the vanishing point
+  for (let r = -3; r <= 3; r++) for (let c = -3; c <= 3; c++) {
+    if (r * r + c * c > 11) continue;
+    drawGlyph("O", CX + 150 + c * 17, 105 + r * 17 + bob(r * 9 + c, 0.3), 16, "#d9a44a", 0.75);
+  }
+  // checkerboard hill silhouette far ahead
+  for (let r = 0; r < 5; r++) for (let c = -9; c <= 9; c++) {
+    if (Math.abs(c) > 9 - r * 1.6) continue;
+    drawGlyph((r + c) % 2 ? "#" : "=", CX + c * 15, CY - 78 + r * 13 + bob(c * 3 + r, 0.1),
+      13, (r + c) % 2 ? "#f4ecd8" : "#5a4326", 0.5);
+  }
+  // a jet crossing on the old Kai Tak approach now and then
+  const jetT = (S.t % 26) / 26;
+  if (jetT < 0.4) {
+    const jx = lerp(-140, W + 140, jetT / 0.4), jy = 120 + Math.sin(jetT * 9) * 8;
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = "#cbb27a"; ctx.font = "bold 20px ui-monospace,monospace";
+    ctx.fillText("---o--O--o---", jx, jy);
+    ctx.globalAlpha = 1;
+  }
+
+  // canyon segments, far to near so near towers overlap far ones
+  const segLen = 26, rows = 26;
+  const baseSeg = Math.floor(S.dist / segLen);
+  for (let i = rows; i >= 0; i--) {
+    const seg = baseSeg + i;
+    const depth = (seg + 1) * segLen - S.dist;
+    if (depth < 2) continue;
+    const f = 260 / (depth + 26);
+    const size = clamp(30 * f, 5, 46);
+    const bright = clamp(1.3 - depth / 560, 0.3, 1);
+    for (const side of [-1, 1]) {
+      const towerH = 5 + Math.floor(hash(seg * 3.7 + side) * 6);
+      const wallX = CX + side * (235 + hash(seg * 1.3 + side * 7) * 80) * f + side * 40 * f;
+      const cols = 5;
+      for (let r = 0; r < towerH; r++) {
+        for (let c = 0; c < cols; c++) {
+          const gx = wallX + side * c * size * 0.92;
+          const gy = CY + 190 * f - r * size * 1.02;
+          const edge = clamp(Math.abs(gx - CX) / CX, 0, 1);
+          if (edge > 0.96 && hash(seg + r * 7 + c) < 0.45) continue; // density thins at edges
+          const win = hash(seg * 17 + r * 31 + c * 7 + side * 3);
+          let ch, color;
+          if (win < 0.42) { ch = win < 0.2 ? "[]"[0] : "#"; color = win < 0.12 ? "#ffd75e" : "#a8843c"; }
+          else if (win < 0.55) { ch = "|"; color = "#7a5c30"; }
+          else if (win < 0.66) { ch = "="; color = "#c9a35c"; }
+          else { ch = glyphAt(seg * 41 + r * 13 + c); color = "#8a6a3c"; }
+          drawGlyph(ch, gx, gy + bob(seg * 19 + r * 7 + c * 3 + side, edge), size, color, bright * (1 - edge * 0.35));
+        }
+      }
+      // rooftop water tank, antenna, laundry on some segments
+      const roofY = CY + 190 * f - towerH * size * 1.02;
+      const kind = hash(seg * 23.9 + side * 11);
+      if (kind < 0.34) {
+        drawGlyph("(", wallX - size * 0.5, roofY - size * 0.6 + bob(seg, 0.7), size, "#c9a35c", bright);
+        drawGlyph(")", wallX + size * 0.5, roofY - size * 0.6 + bob(seg + 2, 0.7), size, "#c9a35c", bright);
+        drawGlyph("~", wallX, roofY - size * 1.15 + bob(seg + 4, 0.7), size, "#f4ecd8", bright * 0.8);
+      } else if (kind < 0.62) {
+        drawGlyph("|", wallX, roofY - size * 0.8, size, "#d9c9a3", bright);
+        const blink = Math.sin(S.t * 4 + seg) > 0;
+        drawGlyph("*", wallX, roofY - size * 1.5 + bob(seg + 6, 0.7), size * 1.1,
+          blink ? "#ff5c5c" : "#7a3a3a", bright);
+      } else if (kind < 0.85) {
+        // laundry line strung toward the canyon
+        for (let c = 0; c < 4; c++) {
+          const lx = wallX - side * c * size * 0.95;
+          const ly = roofY - size * 0.4 + Math.sin(c * 1.2 + S.t * 2 + seg) * size * 0.16;
+          drawGlyph(c % 2 ? "U" : "n", lx, ly + bob(seg + c, 0.8), size * 0.95,
+            c % 2 ? "#ff9db4" : "#f4ecd8", bright * 0.95);
+        }
+      }
+      // vertical neon sign jutting into the canyon
+      if (hash(seg * 29.3 + side * 5) < 0.5) {
+        const signWords = ["茶", "酒", "麵", "藥", "旅", "當", "金", "龍"];
+        const sx = wallX - side * size * 1.5;
+        const pink = hash(seg * 31.7) < 0.55;
+        for (let r = 0; r < 3; r++) {
+          const flick = hash(seg * 37 + r + Math.floor(S.t * 3)) < 0.12 ? 0.35 : 1;
+          drawGlyph(signWords[Math.floor(hash(seg * 43 + r * 7) * signWords.length)],
+            sx, CY + 60 * f - r * size * 1.15 + bob(seg * 3 + r, 0.6), size * 1.05,
+            pink ? "#ff5c8a" : "#ffb347", bright * flick);
+        }
+      }
+    }
+    // alley lamps far below between tower bases
+    for (let c = -3; c <= 3; c++) {
+      if (hash(seg * 53 + c * 7) < 0.4) continue;
+      const lx = CX + c * 95 * f, ly = CY + 235 * f;
+      drawGlyph(".", lx, ly + bob(seg + c * 3, Math.abs(c) / 3), size * 1.2, "#ffd75e", bright * 0.8);
+    }
+  }
+  // speed lines at the edges
+  if (S.speed > 34 || S.feverT > 0) {
+    for (let i = 0; i < 14; i++) {
+      const side = i % 2 ? 1 : -1;
+      const y = hash(i * 17 + Math.floor(S.t * 9)) * H;
+      drawGlyph("-", CX + side * (520 + hash(i * 7) * 110), y, 26, "#f4ecd8", 0.35);
+    }
+  }
+}
+
+function drawRing(g, color, label) {
+  const depth = g.d - S.dist;
+  if (depth < 1 || depth > 640) return;
+  const p = proj(g.x, g.y, depth);
+  const rad = g.r * 235 * p.f;
+  const n = Math.max(10, Math.floor(rad / 7));
+  const near = depth < 170;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (g.ring ? S.t * 2.2 : 0);
+    const gx = p.x + Math.cos(a) * rad, gy = p.y + Math.sin(a) * rad * 0.82;
+    drawGlyph(g.ring ? "*" : "o", gx, gy, clamp(rad * 0.13, 7, 24), color,
+      clamp(1.2 - depth / 620, 0.25, 1));
+  }
+  if (near && !g.ring) {
+    // chevrons guide toward the gate centre
+    const ps = planeScreen();
+    for (let i = 1; i <= 3; i++) {
+      const t = i / 4;
+      drawGlyph(">", lerp(ps.x, p.x, t), lerp(ps.y - 60, p.y, t), 22, "#ffd75e", 0.75);
+    }
+  }
+  if (label && depth < 420) {
+    ctx.font = "bold " + clamp(30 * p.f, 12, 30) + "px ui-monospace,monospace";
+    ctx.fillStyle = color; ctx.globalAlpha = clamp(1.2 - depth / 500, 0.3, 1);
+    ctx.fillText(label, p.x, p.y - rad - 22);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawCityObjects() {
+  // dotted pathway from the plane through the next gates
+  const ahead = S.gates.filter(g => !g.done && g.d - S.dist > 1 && g.d - S.dist < 640)
+    .sort((a, b) => a.d - b.d).slice(0, 4);
+  if (ahead.length) {
+    const ps = planeScreen();
+    const pts = [{ x: ps.x, y: ps.y - 56, size: 24, alpha: 0.9 }];
+    for (const g of ahead) {
+      const depth = g.d - S.dist;
+      const gp = proj(g.x, g.y, depth);
+      pts.push({ x: clamp(gp.x, 80, W - 80), y: clamp(gp.y, 130, H - 110), size: clamp(34 * gp.f, 13, 34),
+        alpha: clamp(1.1 - depth / 680, 0.3, 0.9) });
+    }
+    drawPathway(pts, "#ffd75e");
+  }
+  const sorted = [...S.gates].sort((a, b) => b.d - a.d);
+  for (const g of sorted) {
+    if (g.done) continue;
+    if (g.ring) drawRing(g, "#ffd75e", "GOLDEN RING");
+    else drawRing(g, S.feverT > 0 ? "#ff5c8a" : "#ffb347", "");
+  }
+  for (const p of S.pickups) {
+    if (p.done) continue;
+    const depth = p.d - S.dist;
+    if (depth < 1 || depth > 560) continue;
+    const s = proj(p.x, p.y, depth);
+    const size = clamp(44 * s.f, 10, 44);
+    drawGlyph(p.kind === "letter" ? "✉" : "★", s.x, s.y + Math.sin(S.t * 3 + p.d) * 5,
+      size, p.kind === "letter" ? "#f4ecd8" : "#ff9db4", clamp(1.2 - depth / 560, 0.3, 1));
+  }
+  for (const h of S.hazards) {
+    if (h.done) continue;
+    const depth = h.d - S.dist;
+    if (depth < 1 || depth > 520) continue;
+    const s = proj(h.x, h.y, depth);
+    const size = clamp(40 * s.f, 9, 40);
+    if (h.kind === "antenna") {
+      drawGlyph("|", s.x, s.y, size, "#d9c9a3", 0.95);
+      drawGlyph("*", s.x, s.y - size * 0.9, size, Math.sin(S.t * 5 + h.d) > 0 ? "#ff5c5c" : "#7a3a3a", 0.95);
+    } else {
+      for (let c = -1; c <= 1; c++)
+        drawGlyph(c === 0 ? "U" : "n", s.x + c * size * 0.8,
+          s.y + Math.sin(S.t * 2.4 + c + h.d) * 4, size, c === 0 ? "#ff9db4" : "#f4ecd8", 0.95);
+    }
+  }
+}
+
+
+// dotted pathway through projected points, so the flight line reads at a glance
+function drawPathway(points, color) {
+  if (points.length < 2) return;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const steps = Math.max(1, Math.floor(dist / 24));
+    for (let j = 1; j < steps; j++) {
+      const t = j / steps;
+      const size = lerp(a.size || 18, b.size || 18, t);
+      const alpha = lerp(a.alpha || 0.9, b.alpha || 0.9, t);
+      // soft dark halo under each dot so it pops off busy glyphs
+      drawGlyph(".", lerp(a.x, b.x, t), lerp(a.y, b.y, t), size * 1.7, "#020a04", alpha * 0.55);
+      drawGlyph(j % 2 === 0 ? "+" : ".", lerp(a.x, b.x, t), lerp(a.y, b.y, t), size, color, alpha);
+    }
+  }
+}
+
+// ---------- Matrix stage ----------
+const RAIN = "アィウェオカキクケコサシスセソタチツテト0123456789XYZ";
+
+// ASCII high-rise towers inside the Matrix, green glyph facades rushing
+// past both sides of the corridor, rooftops and antennas included
+function drawMatrixTowers() {
+  const segLen = 26, rows = 26;
+  const baseSeg = Math.floor(S.mdist / segLen);
+  for (let i = rows; i >= 0; i--) {
+    const seg = baseSeg + i;
+    const depth = (seg + 1) * segLen - S.mdist;
+    if (depth < 2) continue;
+    const f = 260 / (depth + 26);
+    const size = clamp(30 * f, 5, 46);
+    const bright = clamp(0.95 - depth / 650, 0.18, 0.62);
+    for (const side of [-1, 1]) {
+      const towerH = 6 + Math.floor(hash(seg * 3.7 + side) * 7);
+      const wallX = CX + side * (305 + hash(seg * 1.3 + side * 7) * 80) * f + side * 40 * f;
+      for (let r = 0; r < towerH; r++) {
+        for (let c = 0; c < 5; c++) {
+          const gx = wallX + side * c * size * 0.92;
+          const gy = CY + 205 * f - r * size * 1.02;
+          const edge = clamp(Math.abs(gx - CX) / CX, 0, 1);
+          if (edge > 0.97 && hash(seg + r * 7 + c) < 0.4) continue;
+          const win = hash(seg * 17 + r * 31 + c * 7 + side * 3);
+          let ch, color;
+          if (win < 0.4) { ch = "#"; color = win < 0.14 ? "#baffd0" : "#2fe05c"; }
+          else if (win < 0.55) { ch = "|"; color = "#1d9e46"; }
+          else if (win < 0.68) { ch = "="; color = "#57e389"; }
+          else { ch = RAIN[Math.floor(hash(seg * 41 + r * 13 + c) * RAIN.length)]; color = "#178a3c"; }
+          drawGlyph(ch, gx, gy + bob(seg * 19 + r * 7 + c * 3 + side, edge), size, color,
+            bright * (1 - edge * 0.3));
+        }
+      }
+      const roofY = CY + 205 * f - towerH * size * 1.02;
+      const kind = hash(seg * 23.9 + side * 11);
+      if (kind < 0.4) {
+        drawGlyph("|", wallX, roofY - size * 0.8, size, "#baffd0", bright);
+        drawGlyph("*", wallX, roofY - size * 1.5 + bob(seg + 6, 0.7), size * 1.1,
+          Math.sin(S.t * 4 + seg) > 0 ? "#ff5c5c" : "#2fe05c", bright);
+      } else if (kind < 0.7) {
+        drawGlyph("(", wallX - size * 0.5, roofY - size * 0.6 + bob(seg, 0.7), size, "#57e389", bright);
+        drawGlyph(")", wallX + size * 0.5, roofY - size * 0.6 + bob(seg + 2, 0.7), size, "#57e389", bright);
+        drawGlyph("~", wallX, roofY - size * 1.15 + bob(seg + 4, 0.7), size, "#baffd0", bright * 0.8);
+      }
+      if (hash(seg * 29.3 + side * 5) < 0.26) {
+        const sx = wallX - side * size * 1.5;
+        const words = ["龍", "城", "茶", "酒", "金", "藥"];
+        for (let r = 0; r < 3; r++)
+          drawGlyph(words[Math.floor(hash(seg * 43 + r * 7) * words.length)],
+            sx, CY + 60 * f - r * size * 1.15 + bob(seg * 3 + r, 0.6), size * 1.05,
+            "#7dff9a", bright * 0.9);
+      }
+    }
+  }
+}
+// corridor obstacles, antenna masts, glitch blocks and sign boards
+function drawMatrixObstacles() {
+  const sorted = [...S.mobstacles].sort((a, b) => b.d - a.d);
+  for (const ob of sorted) {
+    if (ob.done) continue;
+    const depth = ob.d - S.mdist;
+    if (depth < 1 || depth > 560) continue;
+    const sp = proj(ob.x, ob.y, depth);
+    const size = clamp(46 * sp.f, 10, 46);
+    const alpha = clamp(1.25 - depth / 560, 0.35, 1);
+    if (ob.kind === "antenna") {
+      for (let r = 0; r < 4; r++)
+        drawGlyph(r === 0 ? "*" : "|", sp.x, sp.y - r * size * 0.85 + size * 1.2, size,
+          r === 0 ? (Math.sin(S.t * 6 + ob.d) > 0 ? "#ff5c5c" : "#7a3a3a") : "#baffd0", alpha);
+      drawGlyph("-", sp.x - size * 0.7, sp.y - size * 0.6, size, "#57e389", alpha);
+      drawGlyph("-", sp.x + size * 0.7, sp.y - size * 0.6, size, "#57e389", alpha);
+    } else if (ob.kind === "block") {
+      for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++)
+        drawGlyph(r === 0 && c === 0 ? "!" : "#", sp.x + c * size * 0.85, sp.y + r * size * 0.85,
+          size, r === 0 && c === 0 ? "#ffffff" : "#ff5c5c", alpha);
+    } else {
+      const words = ["龍", "城", "茶"];
+      for (let r = -1; r <= 1; r++) {
+        drawGlyph("[", sp.x - size * 0.85, sp.y + r * size * 0.95, size, "#2fe05c", alpha);
+        drawGlyph(words[r + 1], sp.x, sp.y + r * size * 0.95, size * 1.05, "#baffd0", alpha);
+        drawGlyph("]", sp.x + size * 0.85, sp.y + r * size * 0.95, size, "#2fe05c", alpha);
+      }
+    }
+    if (depth < 300)
+      drawGlyph("!", sp.x, sp.y - size * 2.1, clamp(size * 0.9, 12, 36), "#ff8a7a", alpha);
+  }
+}
+
+function drawMatrix() {
+  ctx.fillStyle = "#020a04"; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  // character rain, dim and sparse in the centre flight corridor,
+  // brighter and denser toward the edges, so the pathway stays readable
+  const cols = 58;
+  for (let c = 0; c < cols; c++) {
+    const x = (c + 0.5) * (W / cols) + Math.sin(S.t * 0.8 + c) * 4;
+    const edge = Math.abs(x - CX) / CX;
+    const corridor = clamp((edge - 0.34) / 0.4, 0, 1); // 0 centre, 1 edge
+    if (corridor < 0.25 && hash(c * 19.3) < 0.62) continue; // thin out centre columns
+    const speed = 130 + hash(c * 7.7) * 260;
+    const head = (S.t * speed + hash(c * 3.1) * H * 2) % (H + 320) - 160;
+    const size = 15 + corridor * 8;
+    for (let r = 0; r < 14; r++) {
+      const y = head - r * 24;
+      if (y < -20 || y > H + 20) continue;
+      if (corridor < 0.3 && hash(c * 7 + r * 3.7) < 0.45) continue;
+      const ch = RAIN[Math.floor(hash(c * 131 + r * 17 + Math.floor(S.t * 6 + c)) * RAIN.length)];
+      const a = (1 - r / 14) * (0.1 + corridor * 0.95);
+      drawGlyph(ch, x, y, size, r === 0 && corridor > 0.5 ? "#d6ffe0" : "#2fe05c", Math.min(1, a));
+    }
+  }
+  drawMatrixTowers();
+  // dark corridor wash down the middle to knock the rain further back
+  const wash = ctx.createRadialGradient(CX, CY, 60, CX, CY, 520);
+  wash.addColorStop(0, "rgba(2,10,4,0.62)");
+  wash.addColorStop(0.55, "rgba(2,10,4,0.34)");
+  wash.addColorStop(1, "rgba(2,10,4,0)");
+  ctx.fillStyle = wash; ctx.fillRect(0, 0, W, H);
+
+  // the pathway: a dotted gold trail winding through the upcoming orbs,
+  // starting at the craft, so the next move is always obvious
+  const upcoming = S.orbs.filter(o => !o.done && !o.glitch &&
+    o.d - S.mdist > 1 && o.d - S.mdist < 560).sort((a, b) => a.d - b.d);
+  const ps = planeScreen();
+  const pathPts = [{ x: ps.x, y: ps.y - 46, size: 26, alpha: 0.95 }];
+  for (const o of upcoming) {
+    const depth = o.d - S.mdist;
+    const sp = proj(o.x, o.y, depth);
+    pathPts.push({ x: clamp(sp.x, 80, W - 80), y: clamp(sp.y, 250, H - 110), size: clamp(34 * sp.f, 13, 34),
+      alpha: clamp(1.15 - depth / 620, 0.35, 0.95) });
+  }
+  // safe waypoints beside upcoming obstacles, so the dotted line
+  // visibly weaves around them instead of running straight at them
+  const obsAhead = S.mobstacles.filter(o => !o.done &&
+    o.d - S.mdist > 1 && o.d - S.mdist < 560);
+  for (const ob of obsAhead) {
+    const depth = ob.d - S.mdist;
+    const safeX = clamp(ob.x + (ob.x > 0 ? -0.62 : 0.62), -0.85, 0.85);
+    const sp = proj(safeX, ob.y, depth);
+    pathPts.push({ x: clamp(sp.x, 80, W - 80), y: clamp(sp.y, 250, H - 110),
+      size: clamp(30 * sp.f, 12, 30), alpha: clamp(1.1 - depth / 620, 0.35, 0.9), d: ob.d });
+  }
+  upcoming.forEach((o, i) => { if (pathPts[i + 1]) pathPts[i + 1].d = o.d; });
+  pathPts[0].d = -1;
+  pathPts.sort((a, b) => a.d - b.d);
+  drawPathway(pathPts, "#ffd75e");
+  drawMatrixObstacles();
+  const nextOrb = upcoming[0] || null;
+
+  // orbs ahead, arcs of glowing character circles, next one highlighted
+  const sorted = [...S.orbs].sort((a, b) => b.d - a.d);
+  for (const o of sorted) {
+    if (o.done) continue;
+    const depth = o.d - S.mdist;
+    if (depth < 1 || depth > 560) continue;
+    const sp = proj(o.x, o.y, depth);
+    const isNext = o === nextOrb;
+    const pulse = isNext ? 1 + Math.sin(S.t * 7) * 0.14 : 1;
+    const rad = clamp(120 * sp.f, 7, 58) * pulse;
+    if (isNext) {
+      // pulsing halo ring and chevrons marking the target orb
+      const hn = 18;
+      for (let i = 0; i < hn; i++) {
+        const a = (i / hn) * Math.PI * 2 - S.t * 2.4;
+        drawGlyph("*", sp.x + Math.cos(a) * rad * 1.45, sp.y + Math.sin(a) * rad * 1.45,
+          clamp(rad * 0.36, 9, 26), "#ffd75e", 0.95);
+      }
+      drawGlyph("v", sp.x, sp.y - rad * 1.85, clamp(rad * 0.7, 14, 36), "#ffd75e", 1);
+    }
+    const n = Math.max(8, Math.floor(rad / 5));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + S.t * 3;
+      drawGlyph(o.glitch ? "x" : "o", sp.x + Math.cos(a) * rad, sp.y + Math.sin(a) * rad,
+        clamp(rad * 0.34, 8, 26), o.glitch ? "#ff5c5c" : "#7dff9a",
+        clamp(1.25 - depth / 560, 0.3, 1));
+    }
+    drawGlyph(o.glitch ? "!" : "*", sp.x, sp.y, clamp(rad * 0.6, 10, 34),
+      o.glitch ? "#ff8a7a" : "#ffffff", 1);
+  }
+}
+
+// ---------- HUD and overlays ----------
+function drawHUD() {
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.font = "bold 26px ui-monospace,Menlo,Consolas,monospace";
+  ctx.fillStyle = "#f4ecd8";
+  ctx.fillText("九龍城天空郵差", 22, 34);
+  ctx.font = "bold 20px ui-monospace,monospace";
+  ctx.fillStyle = "#c9a35c";
+  ctx.fillText("KOWLOON CITY SKY COURIER", 22, 64);
+  // hearts
+  for (let i = 0; i < 3; i++) {
+    ctx.font = "bold 30px ui-monospace,monospace";
+    ctx.fillStyle = i < S.hearts ? "#ff5c8a" : "#4a3423";
+    ctx.fillText("♥", 22 + i * 36, 102);
+  }
+  ctx.textAlign = "right";
+  ctx.font = "bold 30px ui-monospace,monospace";
+  ctx.fillStyle = "#ffd75e";
+  ctx.fillText(String(S.score), W - 380, 38);
+  ctx.font = "bold 17px ui-monospace,monospace";
+  ctx.fillStyle = "#c9a35c";
+  ctx.fillText("SCORE  BEST " + Math.max(S.best, S.score), W - 380, 66);
+  ctx.textAlign = "left";
+  // distance and stage progress
+  const pct = clamp(S.dist / 2000, 0, 1);
+  ctx.fillStyle = "#3a2812"; ctx.fillRect(22, H - 44, 420, 16);
+  ctx.fillStyle = "#ffb347"; ctx.fillRect(22, H - 44, 420 * pct, 16);
+  ctx.strokeStyle = "#a8843c"; ctx.strokeRect(22, H - 44, 420, 16);
+  ctx.font = "bold 19px ui-monospace,monospace"; ctx.fillStyle = "#f4ecd8";
+  ctx.fillText(Math.min(2000, Math.floor(S.dist)) + "m / 2000m  " + STAGES[S.stage], 22, H - 62);
+  // combo and fever
+  if (S.combo > 1) {
+    ctx.font = "bold 34px ui-monospace,monospace"; ctx.fillStyle = "#ff9db4";
+    ctx.fillText("COMBO x" + S.combo, 22, 146);
+  }
+  ctx.fillStyle = "#3a2812"; ctx.fillRect(22, 168, 220, 13);
+  ctx.fillStyle = S.feverT > 0 ? "#ff5c8a" : "#ffb347";
+  ctx.fillRect(22, 168, 220 * (S.feverT > 0 ? S.feverT / 10 : S.fever / 100), 13);
+  ctx.strokeStyle = "#a8843c"; ctx.strokeRect(22, 168, 220, 13);
+  ctx.font = "bold 15px ui-monospace,monospace"; ctx.fillStyle = "#f4ecd8";
+  ctx.fillText(S.feverT > 0 ? "FEVER x2" : "FEVER", 250, 175);
+  ctx.fillText("GATES " + S.gatesHit + "  LETTERS " + S.letters, 22, 202);
+  // flight instruments, altitude speed heading, lit like a panel
+  const alt = Math.round(420 - S.py * 260);
+  const spd = Math.round(S.speed * 4.6);
+  const hdg = String(Math.round(90 + S.bank * 28)).padStart(3, "0");
+  ctx.font = "bold 21px ui-monospace,monospace"; ctx.fillStyle = "#ffd75e";
+  ctx.textAlign = "right";
+  ctx.fillText("ALT " + alt + "m   SPD " + spd + "kt   HDG " + hdg, W - 24, H - 34);
+  ctx.textAlign = "left";
+
+  if (S.mode === "matrix") {
+    const left = Math.max(0, S.matrixT);
+    // dark panel behind timer and chain so they read over the rain
+    ctx.fillStyle = "rgba(2,14,6,0.78)";
+    ctx.beginPath(); ctx.roundRect(CX - 250, 22, 500, 196, 16); ctx.fill();
+    ctx.strokeStyle = "rgba(47,224,92,0.55)"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = "center";
+    const pulse = left < 5 && Math.sin(S.t * 10) > 0;
+    ctx.font = "bold 64px ui-monospace,monospace";
+    ctx.fillStyle = pulse ? "#ff5c5c" : "#7dff9a";
+    ctx.shadowColor = "#39ff6a"; ctx.shadowBlur = 16;
+    ctx.fillText(Math.ceil(left) + "", CX, 74);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#0d2b16"; ctx.fillRect(CX - 220, 116, 440, 16);
+    ctx.fillStyle = "#39ff6a"; ctx.fillRect(CX - 220, 116, 440 * (left / 20), 16);
+    ctx.strokeStyle = "#2fe05c"; ctx.strokeRect(CX - 220, 116, 440, 16);
+    ctx.font = "bold 40px ui-monospace,monospace"; ctx.fillStyle = "#d6ffe0";
+    ctx.fillText("CHAIN x" + S.chain, CX, 168);
+    ctx.font = "bold 19px ui-monospace,monospace"; ctx.fillStyle = "#7dff9a";
+    ctx.fillText("MATRIX ORB CHAIN  BONUS +" + S.matrixBonus, CX, 202);
+    ctx.textAlign = "left";
+  }
+  // tutorial line early on
+  if (S.dist < 260 && S.mode === "city") {
+    ctx.textAlign = "center";
+    ctx.font = "bold 24px ui-monospace,monospace"; ctx.fillStyle = "#f4ecd8";
+    ctx.fillText("Drag, pointer or arrow keys to steer, thread the neon gates", CX, H - 96);
+    ctx.textAlign = "left";
+  }
+  if (S.bannerT > 0 && S.mode === "city") {
+    ctx.textAlign = "center";
+    ctx.font = "bold 46px ui-monospace,monospace"; ctx.fillStyle = "#ffd75e";
+    ctx.globalAlpha = clamp(S.bannerT, 0, 1);
+    ctx.fillText(S.banner, CX, 150);
+    ctx.globalAlpha = 1; ctx.textAlign = "left";
+  }
+  // speech bubble at a frame edge, never over the next gate
+  if (S.speechT > 0 && S.speech) {
+    const bx = S.speechSide > 0 ? W - 330 : 40;
+    const by = H - 190;
+    ctx.font = "bold 19px ui-monospace,monospace";
+    const tw = ctx.measureText(S.speech).width + 30;
+    ctx.fillStyle = "rgba(24,15,7,0.88)";
+    ctx.strokeStyle = "#a8843c"; ctx.lineWidth = 2;
+    const x0 = S.speechSide > 0 ? W - tw - 36 : 36;
+    ctx.beginPath(); ctx.roundRect(x0, by, tw, 46, 10); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f4ecd8"; ctx.textAlign = "left";
+    ctx.fillText(S.speech, x0 + 15, by + 24);
+    ctx.font = "bold 16px ui-monospace,monospace"; ctx.fillStyle = "#ff9db4";
+    ctx.fillText(S.speechSide > 0 ? "賓士貓" : "鯊魚", x0 + 15, by - 14);
+  }
+  // floaters and bursts
+  ctx.textAlign = "center";
+  for (const f of S.floaters) {
+    ctx.font = "bold " + (f.big ? 34 : 24) + "px ui-monospace,monospace";
+    ctx.globalAlpha = clamp(1.5 - f.t, 0, 1);
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
+  for (const b of S.bursts) {
+    ctx.font = "bold 22px ui-monospace,monospace";
+    ctx.globalAlpha = clamp(0.9 - b.t, 0, 1);
+    ctx.fillStyle = b.color;
+    ctx.fillText(b.ch, b.x, b.y);
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = "left";
+  if (S.paused) {
+    ctx.fillStyle = "rgba(10,6,3,0.55)"; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = "center"; ctx.font = "bold 54px ui-monospace,monospace";
+    ctx.fillStyle = "#f4ecd8"; ctx.fillText("PAUSED", CX, CY);
+    ctx.textAlign = "left";
+  }
+}
+
+function drawEnd() {
+  ctx.fillStyle = "rgba(14,9,4,0.62)"; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const win = S.mode === "win";
+  ctx.font = "bold 58px ui-monospace,monospace";
+  ctx.fillStyle = win ? "#ffd75e" : "#ff8a7a";
+  ctx.fillText(win ? "金信送到 GOLDEN LETTER DELIVERED" : "迫降了 FORCED LANDING", CX, 190);
+  const stars = win ? (S.score > 5200 ? 3 : S.score > 3400 ? 2 : 1) : 0;
+  ctx.font = "bold 64px ui-monospace,monospace";
+  for (let i = 0; i < 3; i++) {
+    ctx.fillStyle = i < stars ? "#ffd75e" : "#4a3423";
+    ctx.fillText("★", CX - 90 + i * 90, 272);
+  }
+  ctx.font = "bold 28px ui-monospace,monospace"; ctx.fillStyle = "#f4ecd8";
+  const lines = [
+    "SCORE " + S.score + "    BEST " + S.best,
+    "GATES " + S.gatesHit + "    LETTERS " + S.letters + "    HEARTS LEFT " + Math.max(0, S.hearts),
+    "BEST COMBO x" + S.bestCombo + "    BEST ORB CHAIN x" + S.bestChain,
+    "DISTANCE " + Math.min(2000, Math.floor(S.dist)) + "m",
+  ];
+  lines.forEach((l, i) => ctx.fillText(l, CX, 348 + i * 44));
+  ctx.font = "bold 24px ui-monospace,monospace"; ctx.fillStyle = "#ff9db4";
+  ctx.fillText(win ? "賓士貓同鯊魚: 啟德見, 下一班郵差機再飛!" : "賓士貓同鯊魚: 唔緊要, 再飛過!", CX, 552);
+  ctx.fillStyle = "#c9a35c";
+  ctx.fillText("Press New game to fly again", CX, 604);
+  ctx.textAlign = "left";
+  // confetti characters on a win
+  if (win) for (let i = 0; i < 70; i++) {
+    const x = hash(i * 7.3) * W;
+    const y = (hash(i * 3.9) * H + S.endT * (40 + hash(i) * 70)) % H;
+    drawGlyph("*+o#"[i % 4], x, y, 20, ["#ffd75e", "#ff9db4", "#ffb347", "#f4ecd8"][i % 4], 0.85);
+  }
+}
+
+function draw() {
+  ctx.save();
+  if (S.shake > 0) ctx.translate((Math.random() - 0.5) * S.shake * 14, (Math.random() - 0.5) * S.shake * 10);
+  if (S.mode === "matrix") {
+    drawMatrix();
+    const ps = planeScreen();
+    drawCharCraft(ps.x, ps.y, 13, S.bank, S.t);
+  } else {
+    drawCity();
+    drawCityObjects();
+    const ps = planeScreen();
+    if (S.feverT > 0) { // neon character trail
+      for (let i = 1; i <= 5; i++)
+        drawGlyph("*", ps.x - i * 26 - S.bank * i * 14, ps.y + 26 + i * 7, 24 - i * 2, "#ff5c8a", 0.75 - i * 0.12);
+    }
+    const blink = S.inv > 0 && Math.sin(S.t * 24) > 0;
+    if (!blink) drawPixelPlane(ps.x, ps.y, 8.8, S.bank, -S.py, S.t);
+  }
+  ctx.restore();
+  drawHUD();
+  if (S.mode === "win" || S.mode === "over") drawEnd();
+  if (S.flash > 0) {
+    ctx.fillStyle = "rgba(255,255,240," + clamp(S.flash, 0, 0.5) + ")";
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// ---------- staged screenshot states ----------
+function stageShot(n) {
+  newGame();
+  if (n === "1") {
+    S.dist = 130; S.score = 420; S.combo = 2; S.fever = 34; S.gatesHit = 3;
+    spawnAhead();
+  } else if (n === "2") {
+    S.dist = 760; S.stage = 1; S.score = 2380; S.combo = 5; S.bestCombo = 5;
+    S.feverT = 7; S.gatesHit = 11; S.letters = 3; S.banner = STAGES[1]; S.bannerT = 2.2;
+    S.ringDone[0] = true;
+    spawnAhead();
+    const ps = planeScreen();
+    floater(ps.x, ps.y - 110, "+100 GATE x2", "#ffd75e", true);
+    burst(ps.x, ps.y - 50, "#ff5c8a", 30);
+    say("Fever! Thread them all!", 1, 9);
+  } else if (n === "3") {
+    S.dist = 900; S.score = 3100; S.gatesHit = 13; S.letters = 4;
+    enterMatrix();
+    S.matrixT = 14; S.chain = 8; S.bestChain = 8; S.matrixBonus = 1800; S.speechT = 0;
+    // seed an orb arc ahead for the shot
+    S.orbs = []; S.mdist = 0; S.nextOrb = 120; S.orbIdx = 3;
+    for (let i = 0; i < 9; i++) {
+      const arc = Math.sin((i + 3) * 0.55) * 0.42;
+      S.orbs.push({ d: 120 + i * 46, x: i === 6 ? -arc : arc,
+        y: Math.cos((i + 3) * 0.55) * 0.36, glitch: i === 6, done: false });
+    }
+    S.nextOrb = 120 + 9 * 46; S.orbIdx = 12;
+    S.mobstacles = [
+      { d: 190, x: -0.72, y: -0.25, kind: "antenna", done: false },
+      { d: 290, x: 0.68, y: 0.3, kind: "block", done: false },
+      { d: 400, x: -0.6, y: 0.15, kind: "sign", done: false },
+      { d: 500, x: 0.75, y: -0.35, kind: "antenna", done: false },
+    ];
+    S.nextObs = 9999;
+    const ps = planeScreen();
+    floater(ps.x + 130, ps.y - 110, "+400  CHAIN x8", "#7dff9a", true);
+  } else if (n === "4") {
+    S.dist = 2000; S.stage = 3; S.score = 6120; S.best = 6120;
+    S.gatesHit = 16; S.letters = 6; S.hearts = 3; S.bestCombo = 9; S.bestChain = 11;
+    S.mode = "win"; S.endT = 1.2; S.speechT = 0;
+    spawnAhead();
+  }
+  S.flash = 0; // staged frame, no pause overlay
+  draw();
+}
+
+// ---------- main loop ----------
+newGame();
+if (SHOT) {
+  stageShot(SHOT);
+  document.title = "SHOT " + SHOT + " READY";
+} else if (AUTOTEST) {
+  // synchronous headless playthrough, steer to gates, enter the Matrix
+  // ring, chain orbs, exit, and fly to the win
+  let guard = 0;
+  while (S.mode !== "win" && S.mode !== "over" && guard++ < 30000) update(1 / 30);
+  draw();
+  const pass = S.mode === "win" && S.bestChain >= 5;
+  const msg = (pass ? "AUTOTEST PASS" : "AUTOTEST FAIL") +
+    " mode=" + S.mode + " score=" + S.score + " gates=" + S.gatesHit +
+    " bestChain=" + S.bestChain + " matrixRuns=" + S.matrixRuns + " hearts=" + S.hearts + " dist=" + Math.floor(S.dist);
+  console.log(msg);
+  document.title = msg;
+  const div = document.createElement("div");
+  div.id = "autotest-result"; div.textContent = msg;
+  document.body.appendChild(div);
+} else {
+  let last = performance.now(), autotestLogged = false;
+  function frame(now) {
+    let dt = Math.min(0.05, (now - last) / 1000) * TIME_SCALE;
+    last = now;
+    // substep so fast autotest time still resolves gates and orbs
+    const steps = Math.max(1, Math.ceil(dt / 0.016));
+    for (let i = 0; i < steps; i++) update(dt / steps);
+    draw();
+    if (AUTOTEST && !autotestLogged && (S.mode === "win" || S.mode === "over")) {
+      autotestLogged = true;
+      const pass = S.mode === "win" && S.bestChain >= 5;
+      const msg = (pass ? "AUTOTEST PASS" : "AUTOTEST FAIL") +
+        " mode=" + S.mode + " score=" + S.score + " gates=" + S.gatesHit +
+        " bestChain=" + S.bestChain + " matrixRuns=" + S.matrixRuns + " hearts=" + S.hearts + " dist=" + Math.floor(S.dist);
+      console.log(msg);
+      document.title = msg;
+      const div = document.createElement("div");
+      div.id = "autotest-result"; div.textContent = msg;
+      document.body.appendChild(div);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
