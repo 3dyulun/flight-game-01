@@ -32,10 +32,11 @@ break the chain and slow you briefly if clipped, and the dotted gold
 pathway weaves around them so the safe line stays readable, and
 the bonus banks when you return to the city.
 
-V2 polish makes the first flight friendlier and richer, a bigger
-pixel plane, brighter gates and a clearer gold pathway, gentler early
-speed, denser floating ASCII, a bigger tutorial panel, more letters
-and stars, and stronger combo and fever feedback. Best score is saved, there is a star rating, pause, sound toggle and a
+V3 polish makes the first flight friendlier and richer still, an even
+bigger pixel plane, larger brighter gates and a thicker gold pathway,
+a gentler opening, denser floating ASCII, a clearer tutorial panel,
+more letters and stars, earlier mascot cheers, and stronger combo
+and fever feedback. Best score is saved, there is a star rating, pause, sound toggle and a
 new game button. No image assets, the pixel plane is drawn from an
 in-code pixel map and the city is pure characters, so the game loads
 offline from game/index.html.

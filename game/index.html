@@ -29,8 +29,8 @@
 // 8-bit pixel sprite, cat pilot and shark co-pilot, steady in the centre.
 // A special golden ring opens the hidden Matrix orb chain stage, 20 seconds,
 // green character rain scoped to that stage only.
-// V2 polish: bigger plane, brighter gates and pathway, gentler early
-// speed, denser ASCII, clearer tutorial, more frequent rewards.
+// V3 polish: even bigger plane and gates, thicker gold pathway, gentler
+// opening, denser floating ASCII, clearer tutorial, more rewards and speech.
 const cv = document.getElementById("cv");
 const ctx = cv.getContext("2d");
 const W = 1280, H = 720, CX = W / 2, CY = H * 0.46;
@@ -144,7 +144,7 @@ let S;
 function newGame() {
   S = {
     mode: "city", // city, matrix, win, over
-    paused: false, t: 0, dist: 0, speed: 25, score: 0,
+    paused: false, t: 0, dist: 0, speed: 23, score: 0,
     hearts: 3, combo: 0, bestCombo: 0, fever: 0, feverT: 0,
     px: 0, py: 0.1, tx: 0, ty: 0.1, bank: 0, inv: 0, shake: 0,
     gates: [], pickups: [], hazards: [], floaters: [], bursts: [],
@@ -155,7 +155,7 @@ function newGame() {
     ringDone: [false, false], matrixRuns: 0, flash: 0, endT: 0,
     best: Number(localStorage.getItem("kcsc-best") || 0),
   };
-  say("Follow the gold dots, thread the big neon gate!", 1, 5);
+  say("Gold dots show the way, thread the big gate!", 1, 5);
 }
 function say(text, side, dur) { S.speech = text; S.speechSide = side; S.speechT = dur || 2.4; }
 function floater(x, y, text, color, big) {
@@ -181,20 +181,20 @@ function spawnAhead() {
     const isRing = (d >= 640 && !S.ringDone[0]) || (d >= 1440 && !S.ringDone[1]);
     if (isRing) {
       if (d >= 1440) S.ringDone[1] = true; else S.ringDone[0] = true;
-      S.gates.push({ d, x: 0, y: 0, r: 0.72, ring: true, done: false });
+      S.gates.push({ d, x: 0, y: 0, r: 0.76, ring: true, done: false });
       S.nextGate += 150;
       continue;
     }
-    const gx = (hash(d * 1.7) * 2 - 1) * 0.48;
-    const gy = (hash(d * 2.3 + 9) * 2 - 1) * 0.44;
-    S.gates.push({ d, x: gx, y: gy, r: 0.68, ring: false, done: false });
-    if (hash(d * 3.1) < 0.8)
+    const gx = (hash(d * 1.7) * 2 - 1) * 0.42;
+    const gy = (hash(d * 2.3 + 9) * 2 - 1) * 0.40;
+    S.gates.push({ d, x: gx, y: gy, r: 0.72, ring: false, done: false });
+    if (hash(d * 3.1) < 0.9)
       S.pickups.push({ d: d + 55, x: (hash(d * 4.7) * 2 - 1) * 0.6, y: (hash(d * 5.3) * 2 - 1) * 0.55,
         kind: hash(d * 6.1) < 0.3 ? "star" : "letter", done: false });
-    if (hash(d * 7.9) < 0.42)
+    if (hash(d * 7.9) < 0.36)
       S.hazards.push({ d: d + 80, x: (hash(d * 8.3) < 0.5 ? -1 : 1) * (0.72 + hash(d * 9.7) * 0.2),
         y: (hash(d * 10.9) * 2 - 1) * 0.7, kind: hash(d * 11.3) < 0.5 ? "antenna" : "laundry", done: false });
-    S.nextGate += 102 + hash(d) * 30;
+    S.nextGate += 96 + hash(d) * 28;
   }
   S.gates = S.gates.filter(g => !g.done || g.d > S.dist - 30);
   S.pickups = S.pickups.filter(p => !p.done || p.d > S.dist - 30);
@@ -290,7 +290,7 @@ function update(dt) {
     S.stage = stage; S.banner = STAGES[stage]; S.bannerT = 2.6;
     say(STAGES[stage] + "!", stage % 2 ? -1 : 1, 2.6);
   }
-  S.speed = 25 + S.stage * 3.5 + (S.feverT > 0 ? 4 : 0);
+  S.speed = 23 + S.stage * 3 + (S.feverT > 0 ? 4 : 0);
   const prevDist = S.mode === "matrix" ? S.mdist : S.dist;
   if (S.mode === "matrix") S.mdist += S.speed * (S.slowT > 0 ? 0.55 : 1) * dt; else S.dist += S.speed * dt;
   if (S.mode === "city") S.score += Math.floor(S.dist) - Math.floor(prevDist);
@@ -305,10 +305,11 @@ function update(dt) {
       if (dd < g.r) {
         if (g.ring) { enterMatrix(); return; }
         S.gatesHit++; S.combo++; S.bestCombo = Math.max(S.bestCombo, S.combo);
-        S.fever = Math.min(100, S.fever + 21);
+        S.fever = Math.min(100, S.fever + 24);
         addScore(100, ps.x, ps.y - 90, "+100 GATE");
         burst(ps.x, ps.y - 40, "#ffd75e", 26);
         beep(620 + S.combo * 40, 0.12, "triangle", 0.06);
+        if (S.combo === 1) say("Gate! Keep following the gold dots!", 1);
         if (S.combo === 2) say("Yes! Follow the gold pathway!", 1);
         if (S.combo === 3) say("Nice line! Keep threading!", -1);
         if (S.combo === 6) say("Six in a row, you fly like Kai Tak pilots!", -1);
@@ -440,7 +441,7 @@ function drawCity() {
   grad.addColorStop(0, "#241407"); grad.addColorStop(0.55, "#1c1008"); grad.addColorStop(1, "#120a05");
   ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < 230; i++) {
     const sx = hash(i * 3.3) * W, sy = hash(i * 7.1) * H * 0.5;
     const edge = Math.abs(sx - CX) / CX;
     drawGlyph(glyphAt(i * 13.7), sx, sy + bob(i * 5.9, edge), 11 + hash(i) * 8,
@@ -480,7 +481,7 @@ function drawCity() {
     for (const side of [-1, 1]) {
       const towerH = 5 + Math.floor(hash(seg * 3.7 + side) * 6);
       const wallX = CX + side * (235 + hash(seg * 1.3 + side * 7) * 80) * f + side * 40 * f;
-      const cols = 7;
+      const cols = 8;
       for (let r = 0; r < towerH; r++) {
         for (let c = 0; c < cols; c++) {
           const gx = wallX + side * c * size * 0.92;
@@ -518,7 +519,7 @@ function drawCity() {
         }
       }
       // vertical neon sign jutting into the canyon
-      if (hash(seg * 29.3 + side * 5) < 0.66) {
+      if (hash(seg * 29.3 + side * 5) < 0.74) {
         const signWords = ["茶", "酒", "麵", "藥", "旅", "當", "金", "龍"];
         const sx = wallX - side * size * 1.5;
         const pink = hash(seg * 31.7) < 0.55;
@@ -633,13 +634,13 @@ function drawPathway(points, color) {
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i], b = points[i + 1];
     const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    const steps = Math.max(1, Math.floor(dist / 19));
+    const steps = Math.max(1, Math.floor(dist / 16));
     for (let j = 1; j < steps; j++) {
       const t = j / steps;
       const size = lerp(a.size || 18, b.size || 18, t);
       const alpha = lerp(a.alpha || 0.9, b.alpha || 0.9, t);
       // soft dark halo under each dot so it pops off busy glyphs
-      drawGlyph(".", lerp(a.x, b.x, t), lerp(a.y, b.y, t), size * 1.7, "#020a04", alpha * 0.55);
+      drawGlyph(".", lerp(a.x, b.x, t), lerp(a.y, b.y, t), size * 1.9, "#020a04", alpha * 0.55);
       drawGlyph(j % 2 === 0 ? "+" : ".", lerp(a.x, b.x, t), lerp(a.y, b.y, t), size, color, alpha);
     }
   }
@@ -908,7 +909,7 @@ function drawHUD() {
     ctx.textAlign = "left";
   }
   // tutorial line early on
-  if (S.dist < 460 && S.mode === "city") {
+  if (S.dist < 560 && S.mode === "city") {
     ctx.fillStyle = "rgba(20,12,5,0.82)";
     ctx.beginPath(); ctx.roundRect(CX - 470, H - 168, 940, 92, 16); ctx.fill();
     ctx.strokeStyle = "#ffb347"; ctx.lineWidth = 3; ctx.stroke();
@@ -916,7 +917,7 @@ function drawHUD() {
     ctx.font = "bold 31px ui-monospace,monospace"; ctx.fillStyle = "#ffd75e";
     ctx.fillText("STEER: drag, pointer, arrow keys or WASD", CX, H - 138);
     ctx.font = "bold 25px ui-monospace,monospace"; ctx.fillStyle = "#f4ecd8";
-    ctx.fillText("Follow the gold dots through the neon gates, golden ring = Matrix bonus", CX, H - 100);
+    ctx.fillText("Gold dots are the safe line, big gates pay, golden ring opens Matrix", CX, H - 100);
     ctx.textAlign = "left";
   }
   if (S.bannerT > 0 && S.mode === "city") {
@@ -1008,7 +1009,7 @@ function draw() {
   if (S.mode === "matrix") {
     drawMatrix();
     const ps = planeScreen();
-    drawCharCraft(ps.x, ps.y, 16, S.bank, S.t);
+    drawCharCraft(ps.x, ps.y, 17.5, S.bank, S.t);
   } else {
     drawCity();
     drawCityObjects();
@@ -1018,7 +1019,7 @@ function draw() {
         drawGlyph("*", ps.x - i * 26 - S.bank * i * 14, ps.y + 26 + i * 7, 24 - i * 2, "#ff5c8a", 0.75 - i * 0.12);
     }
     const blink = S.inv > 0 && Math.sin(S.t * 24) > 0;
-    if (!blink) drawPixelPlane(ps.x, ps.y, 9.9, S.bank, -S.py, S.t);
+    if (!blink) drawPixelPlane(ps.x, ps.y, 10.6, S.bank, -S.py, S.t);
   }
   ctx.restore();
   drawHUD();
